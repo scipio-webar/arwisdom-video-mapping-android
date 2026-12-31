@@ -9,6 +9,7 @@ import com.arwisdom.videomapping.model.BlendMode
 import com.arwisdom.videomapping.model.GeneratorType
 import com.arwisdom.videomapping.model.MappingSurface
 import com.arwisdom.videomapping.model.SurfaceType
+import com.arwisdom.videomapping.video.AnimatedGifTexture
 import com.arwisdom.videomapping.video.VideoSurfacePlayer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,7 +30,8 @@ data class RenderSnapshot(
  * - Exact 3x3 inverse homography perspective warping for Quad & Circle surfaces
  * - 2x2..4x4 Mesh grid warping for curved projection surfaces
  * - Triangle & ear-clipped Blackout Mask polygons
- * - Hardware-accelerated HD MP4 & AVI video textures (GL_TEXTURE_EXTERNAL_OES)
+ * - Hardware-accelerated up to 4K MP4 & AVI video textures (GL_TEXTURE_EXTERNAL_OES)
+ * - Animated GIF & static image textures (GL_TEXTURE_2D)
  * - Real-time GLSL procedural shaders (Calibration Grid, Facade Beams, Liquid Aurora)
  */
 class MappingGlRenderer(
@@ -39,8 +41,10 @@ class MappingGlRenderer(
 
     private val snapshotRef = AtomicReference(RenderSnapshot())
     private val videoPlayers = ConcurrentHashMap<String, VideoSurfacePlayer>()
+    private val gifTextures = ConcurrentHashMap<String, AnimatedGifTexture>()
 
     private var videoProgram = 0
+    private var imageProgram = 0
     private var procProgram = 0
     private var startTimeNs = System.nanoTime()
     private var animTimeSec = 0f
@@ -56,6 +60,7 @@ class MappingGlRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES30.glClearColor(0.015f, 0.015f, 0.02f, 1f)
         videoProgram = createProgram(VS_SRC, FS_VIDEO_SRC)
+        imageProgram = createProgram(VS_SRC, FS_IMAGE_SRC)
         procProgram = createProgram(VS_SRC, FS_PROC_SRC)
         startTimeNs = System.nanoTime()
         lastFrameNs = startTimeNs
@@ -75,12 +80,14 @@ class MappingGlRenderer(
 
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
-        // Release ExoPlayers for deleted or non-video surfaces
-        val activeVideoIds = snap.surfaces.filter { it.videoUri != null && it.type != SurfaceType.MASK }.map { it.id }.toSet()
+        // Release ExoPlayers & GIF textures for deleted or switched surfaces
+        val activeVideoIds = snap.surfaces.filter { it.videoUri != null && !it.isImageOrGif && it.type != SurfaceType.MASK }.map { it.id }.toSet()
         for (id in videoPlayers.keys.toList()) {
-            if (id !in activeVideoIds) {
-                videoPlayers.remove(id)?.release()
-            }
+            if (id !in activeVideoIds) videoPlayers.remove(id)?.release()
+        }
+        val activeGifIds = snap.surfaces.filter { it.videoUri != null && it.isImageOrGif && it.type != SurfaceType.MASK }.map { it.id }.toSet()
+        for (id in gifTextures.keys.toList()) {
+            if (id !in activeGifIds) gifTextures.remove(id)?.release()
         }
 
         for (s in snap.surfaces) {
@@ -92,17 +99,32 @@ class MappingGlRenderer(
                 BlendMode.NORMAL -> GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
             }
 
-            val useVideo = !snap.testGridGlobal && s.type != SurfaceType.MASK && s.videoUri != null
-            val player = if (useVideo) {
+            val mediaUri = s.videoUri
+            val useVideo = !snap.testGridGlobal && s.type != SurfaceType.MASK && mediaUri != null && !s.isImageOrGif
+            val useGif = !snap.testGridGlobal && s.type != SurfaceType.MASK && mediaUri != null && s.isImageOrGif
+
+            val player = if (useVideo && mediaUri != null) {
                 val vp = videoPlayers.getOrPut(s.id) {
                     VideoSurfacePlayer(context, onVideoError).also { it.initGlTexture() }
                 }
-                vp.bindVideo(s.videoUri!!, snap.playing, s.muted, s.playbackSpeed)
+                vp.bindVideo(mediaUri, snap.playing, s.muted, s.playbackSpeed)
                 vp.updateTexImageIfReady()
                 vp
             } else null
 
-            val prog = if (player != null) videoProgram else procProgram
+            val gifTex = if (useGif && mediaUri != null) {
+                val gt = gifTextures.getOrPut(s.id) {
+                    AnimatedGifTexture(context, onVideoError).also { it.initGlTexture() }
+                }
+                gt.bindMedia(mediaUri, snap.playing)
+                if (gt.uploadFrameIfReady(snap.playing)) gt else null
+            } else null
+
+            val prog = when {
+                player != null -> videoProgram
+                gifTex != null -> imageProgram
+                else -> procProgram
+            }
             GLES30.glUseProgram(prog)
 
             val geom = buildGeometry(s)
@@ -131,21 +153,29 @@ class MappingGlRenderer(
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uBrightness"), s.brightness)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uContrast"), s.contrast)
 
-            if (player != null) {
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, player.oesTextureId)
-                GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uVideoTex"), 0)
-                GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(prog, "uStMatrix"), 1, false, player.stMatrix, 0)
-            } else {
-                val genIndex = when {
-                    s.type == SurfaceType.MASK -> 3
-                    snap.testGridGlobal -> 0
-                    s.generator == GeneratorType.CALIBRATION_GRID -> 0
-                    s.generator == GeneratorType.FACADE_BEAMS -> 1
-                    else -> 2
+            when {
+                player != null -> {
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, player.oesTextureId)
+                    GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uVideoTex"), 0)
+                    GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(prog, "uStMatrix"), 1, false, player.stMatrix, 0)
                 }
-                GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uGenType"), genIndex)
-                GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uTime"), animTimeSec)
+                gifTex != null -> {
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, gifTex.textureId)
+                    GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uImageTex"), 0)
+                }
+                else -> {
+                    val genIndex = when {
+                        s.type == SurfaceType.MASK -> 3
+                        snap.testGridGlobal -> 0
+                        s.generator == GeneratorType.CALIBRATION_GRID -> 0
+                        s.generator == GeneratorType.FACADE_BEAMS -> 1
+                        else -> 2
+                    }
+                    GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uGenType"), genIndex)
+                    GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uTime"), animTimeSec)
+                }
             }
 
             GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, geom.vertexCount)
@@ -155,9 +185,8 @@ class MappingGlRenderer(
     }
 
     fun releaseAllPlayers() {
-        for (id in videoPlayers.keys.toList()) {
-            videoPlayers.remove(id)?.release()
-        }
+        for (id in videoPlayers.keys.toList()) videoPlayers.remove(id)?.release()
+        for (id in gifTextures.keys.toList()) gifTextures.remove(id)?.release()
     }
 
     private data class Geometry(
@@ -348,6 +377,32 @@ class MappingGlRenderer(
                 // SurfaceTexture uses OpenGL bottom-left origin; flip Y before applying stMatrix
                 vec4 stUv = uStMatrix * vec4(tuv.x, 1.0 - tuv.y, 0.0, 1.0);
                 vec4 tex = texture(uVideoTex, clamp(stUv.xy, 0.0, 1.0));
+                vec3 col = ((tex.rgb - 0.5) * uContrast + 0.5) * uBrightness;
+                fragColor = vec4(clamp(col, 0.0, 1.0), tex.a * uOpacity * edgeAlpha);
+            }
+        """
+
+        private const val FS_IMAGE_SRC = """#version 300 es
+            precision highp float;
+            uniform sampler2D uImageTex;
+            uniform int uMode;
+            uniform mat3 uInvH;
+            uniform float uOpacity;
+            uniform vec4 uFeather;
+            uniform vec2 uFlip;
+            uniform float uUvRot;
+            uniform float uBrightness;
+            uniform float uContrast;
+            in vec2 vNormPos;
+            in vec2 vUv;
+            out vec4 fragColor;
+            $COMMON_UV_FN
+            void main() {
+                vec2 uv = computeMappedUv(vNormPos, vUv, uMode, uInvH);
+                float edgeAlpha = computeEdgeAlpha(uv, uMode, uFeather);
+                if (edgeAlpha <= 0.001) discard;
+                vec2 tuv = transformUv(uv, uFlip, uUvRot);
+                vec4 tex = texture(uImageTex, clamp(tuv, 0.0, 1.0));
                 vec3 col = ((tex.rgb - 0.5) * uContrast + 0.5) * uBrightness;
                 fragColor = vec4(clamp(col, 0.0, 1.0), tex.a * uOpacity * edgeAlpha);
             }

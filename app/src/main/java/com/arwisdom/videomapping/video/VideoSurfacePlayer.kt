@@ -100,8 +100,8 @@ class VideoSurfacePlayer(
         val trackSelector = DefaultTrackSelector(context).apply {
             setParameters(
                 buildUponParameters()
-                    // Cap decode resolution at Full HD 1080p for smooth multi-surface mapping
-                    .setMaxVideoSize(1920, 1080)
+                    // Support up to 4K UHD/DCI video in both Landscape (3840x2160) and Portrait (2160x3840)
+                    .setMaxVideoSize(4096, 4096)
                     .setMaxVideoFrameRate(60)
                     .setForceLowestBitrate(false)
             )

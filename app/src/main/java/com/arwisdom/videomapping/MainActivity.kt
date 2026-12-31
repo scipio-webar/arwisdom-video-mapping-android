@@ -2,6 +2,7 @@ package com.arwisdom.videomapping
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.opengl.GLSurfaceView
@@ -38,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -86,6 +88,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +100,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.arwisdom.videomapping.audio.ShowAudioPlayer
 import com.arwisdom.videomapping.gl.MappingGlRenderer
 import com.arwisdom.videomapping.math.HomographyMath
 import com.arwisdom.videomapping.model.BlendMode
@@ -119,6 +123,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MappingViewModel by viewModels()
     private lateinit var glRenderer: MappingGlRenderer
+    private lateinit var showAudioPlayer: ShowAudioPlayer
     private var presentation: ProjectorPresentation? = null
     private lateinit var displayManager: DisplayManager
 
@@ -134,7 +139,10 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         glRenderer = MappingGlRenderer(applicationContext) { errorMsg ->
-            viewModel.setStatusBanner("Video error: $errorMsg")
+            viewModel.setStatusBanner("Media error: $errorMsg")
+        }
+        showAudioPlayer = ShowAudioPlayer(applicationContext) { errorMsg ->
+            viewModel.setStatusBanner("Audio error: $errorMsg")
         }
 
         displayManager = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
@@ -148,6 +156,12 @@ class MainActivity : ComponentActivity() {
                 val snapshot = state.toRenderSnapshot()
                 glRenderer.updateSnapshot(snapshot)
                 presentation?.updateSnapshot(snapshot)
+                showAudioPlayer.sync(
+                    uriString = state.audioUri,
+                    playing = state.playing,
+                    volume = state.audioVolume,
+                    muted = state.audioMuted
+                )
             }
 
             LaunchedEffect(state.presentMode) {
@@ -201,6 +215,7 @@ class MainActivity : ComponentActivity() {
         presentation?.dismiss()
         presentation = null
         glRenderer.releaseAllPlayers()
+        showAudioPlayer.release()
     }
 }
 
@@ -212,7 +227,7 @@ private fun VideoMappingStudioScreen(
 ) {
     val context = LocalContext.current
 
-    // SAF Picker supporting MP4, AVI, and generic HD video files with persistable URI permission
+    // SAF Picker supporting 4K MP4, AVI, Animated GIF, and images with persistable URI permission
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -223,8 +238,31 @@ private fun VideoMappingStudioScreen(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
             }
-            val name = queryDisplayName(context, uri) ?: "HD Video"
-            viewModel.assignVideoToSelected(uri.toString(), name)
+            val name = queryDisplayName(context, uri) ?: "Media"
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            val isImageOrGif = mime.startsWith("image/") ||
+                name.endsWith(".gif", ignoreCase = true) ||
+                name.endsWith(".png", ignoreCase = true) ||
+                name.endsWith(".jpg", ignoreCase = true) ||
+                name.endsWith(".jpeg", ignoreCase = true) ||
+                name.endsWith(".webp", ignoreCase = true)
+            viewModel.assignVideoToSelected(uri.toString(), name, isImageOrGif = isImageOrGif)
+        }
+    }
+
+    // SAF Picker for Show Audio Track (MP3 / WAV)
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val name = queryDisplayName(context, uri) ?: "Audio Track"
+            viewModel.assignAudioTrack(uri.toString(), name)
         }
     }
 
@@ -260,7 +298,13 @@ private fun VideoMappingStudioScreen(
 
     fun launchVideoPicker() {
         videoPickerLauncher.launch(
-            arrayOf("video/mp4", "video/x-msvideo", "video/avi", "video/*")
+            arrayOf("video/mp4", "video/x-msvideo", "video/avi", "video/*", "image/gif", "image/*")
+        )
+    }
+
+    fun launchAudioPicker() {
+        audioPickerLauncher.launch(
+            arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/vnd.wave", "audio/*")
         )
     }
 
@@ -274,18 +318,18 @@ private fun VideoMappingStudioScreen(
                 state = state,
                 viewModel = viewModel,
                 onPickVideo = ::launchVideoPicker,
+                onPickAudio = ::launchAudioPicker,
                 onExportJson = { exportJsonLauncher.launch("arwisdom-mapping-project.json") },
                 onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
             )
         }
 
-        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+
+        val stageContent: @Composable (Modifier) -> Unit = { stageModifier ->
             // Main OpenGL ES 3.0 Projection Stage + Interactive Touch Warp Overlay
             Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .background(Color.Black)
+                modifier = stageModifier.background(Color.Black)
             ) {
                 var stageSize by remember { mutableStateOf(IntSize(1, 1)) }
                 var activeDragPoint by remember { mutableIntStateOf(-1) }
@@ -467,14 +511,33 @@ private fun VideoMappingStudioScreen(
                     }
                 }
             }
+        }
 
-            // Right Collapsible Inspector Drawer
-            if (!state.presentMode && state.inspectorOpen) {
-                InspectorSidebar(
-                    state = state,
-                    viewModel = viewModel,
-                    onPickVideo = ::launchVideoPicker
-                )
+        if (isPortrait) {
+            Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                stageContent(Modifier.weight(1f).fillMaxWidth())
+                if (!state.presentMode && state.inspectorOpen) {
+                    InspectorSidebar(
+                        state = state,
+                        viewModel = viewModel,
+                        onPickVideo = ::launchVideoPicker,
+                        onPickAudio = ::launchAudioPicker,
+                        modifier = Modifier.fillMaxWidth().height(290.dp)
+                    )
+                }
+            }
+        } else {
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                stageContent(Modifier.weight(1f).fillMaxHeight())
+                if (!state.presentMode && state.inspectorOpen) {
+                    InspectorSidebar(
+                        state = state,
+                        viewModel = viewModel,
+                        onPickVideo = ::launchVideoPicker,
+                        onPickAudio = ::launchAudioPicker,
+                        modifier = Modifier.width(272.dp).fillMaxHeight()
+                    )
+                }
             }
         }
     }
@@ -485,6 +548,7 @@ private fun TopStudioToolbar(
     state: StudioUiState,
     viewModel: MappingViewModel,
     onPickVideo: () -> Unit,
+    onPickAudio: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
 ) {
@@ -521,16 +585,32 @@ private fun TopStudioToolbar(
         }
 
         ToolbarChip("+ Quad", onClick = { viewModel.addSurface(SurfaceType.QUAD) })
+        ToolbarChip("+ 9:16", onClick = { viewModel.addPortraitQuad() })
         ToolbarChip("+ Tri", onClick = { viewModel.addSurface(SurfaceType.TRIANGLE) })
         ToolbarChip("+ Circle", onClick = { viewModel.addSurface(SurfaceType.CIRCLE) })
         ToolbarChip("+ Mask", onClick = { viewModel.addSurface(SurfaceType.MASK) })
 
         ToolbarChip(
-            label = "MP4 / AVI",
+            label = "MP4/AVI/GIF",
             highlighted = true,
             highlightColor = Cobalt,
             icon = { Icon(Icons.Default.VideoFile, null, modifier = Modifier.size(14.dp), tint = Color.White) },
             onClick = onPickVideo
+        )
+
+        ToolbarChip(
+            label = "MP3/WAV",
+            highlighted = state.audioUri != null,
+            highlightColor = Citrus,
+            icon = {
+                Icon(
+                    Icons.Default.AudioFile,
+                    null,
+                    modifier = Modifier.size(14.dp),
+                    tint = if (state.audioUri != null) Ink else Color.White
+                )
+            },
+            onClick = onPickAudio
         )
 
         ToolbarChip(
@@ -618,12 +698,12 @@ private fun ToolbarChip(
 private fun InspectorSidebar(
     state: StudioUiState,
     viewModel: MappingViewModel,
-    onPickVideo: () -> Unit
+    onPickVideo: () -> Unit,
+    onPickAudio: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier
-            .width(272.dp)
-            .fillMaxHeight()
+        modifier = modifier
             .background(PanelBg)
             .border(1.dp, Color.White.copy(alpha = 0.1f))
             .verticalScroll(rememberScrollState())
@@ -677,6 +757,42 @@ private fun InspectorSidebar(
                     }
                 }
             }
+        }
+
+        // Show Audio Track (MP3 / WAV)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        Text("SHOW AUDIO (MP3 / WAV)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onPickAudio,
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Color.White),
+                modifier = Modifier.weight(1f).height(34.dp)
+            ) {
+                Icon(Icons.Default.AudioFile, null, modifier = Modifier.size(14.dp), tint = Citrus)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = state.audioDisplayName ?: "Pick .MP3 / .WAV",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 11.sp
+                )
+            }
+            if (state.audioUri != null) {
+                IconButton(onClick = { viewModel.clearAudioTrack() }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Close, "Clear Audio", tint = Vermilion, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        if (state.audioUri != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Mute Show Audio", color = Color.White, fontSize = 11.sp)
+                Switch(checked = state.audioMuted, onCheckedChange = { viewModel.toggleAudioMute() })
+            }
+            LabeledSlider("Audio Vol", state.audioVolume, 0f..1f) { v -> viewModel.setAudioVolume(v) }
         }
 
         val sel = state.selectedSurface ?: return
@@ -735,10 +851,10 @@ private fun InspectorSidebar(
             }
         }
 
-        // Video Source (MP4 / AVI) + Procedural Shaders
+        // Media Source (4K MP4 / AVI / Animated GIF) + Procedural Shaders
         if (sel.type != SurfaceType.MASK) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            Text("HD VIDEO SOURCE (MP4 / AVI)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+            Text("4K VIDEO / GIF (MP4 · AVI · GIF)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
             Button(
                 onClick = onPickVideo,
                 colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White),
@@ -747,7 +863,7 @@ private fun InspectorSidebar(
                 Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = sel.videoDisplayName ?: "Pick HD .MP4 or .AVI Video",
+                    text = sel.videoDisplayName ?: "Pick .MP4, .AVI, or .GIF",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     fontSize = 11.5.sp
@@ -764,7 +880,7 @@ private fun InspectorSidebar(
                 }
             }
 
-            if (sel.videoUri != null) {
+            if (sel.videoUri != null && !sel.isImageOrGif) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

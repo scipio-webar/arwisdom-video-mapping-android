@@ -30,6 +30,10 @@ data class StudioUiState(
     val presentMode: Boolean = false,
     val inspectorOpen: Boolean = true,
     val externalProjectorConnected: Boolean = false,
+    val audioUri: String? = null,
+    val audioDisplayName: String? = null,
+    val audioVolume: Float = 0.85f,
+    val audioMuted: Boolean = false,
     val statusBanner: String? = null
 ) {
     val selectedSurface: MappingSurface?
@@ -56,6 +60,30 @@ class MappingViewModel : ViewModel() {
     fun addSurface(type: SurfaceType) {
         val idx = nextId++
         val surface = createDefaultSurface("surf-$idx", idx, type)
+        _uiState.update {
+            it.copy(
+                surfaces = it.surfaces + surface,
+                selectedId = surface.id,
+                selectedPointIdx = -1,
+                statusBanner = "Added ${surface.name}"
+            )
+        }
+    }
+
+    fun addPortraitQuad() {
+        val idx = nextId++
+        val offset = ((idx % 5) - 2) * 0.02f
+        val surface = MappingSurface(
+            id = "surf-$idx",
+            name = "Portrait 9:16 #$idx",
+            type = SurfaceType.QUAD,
+            points = listOf(
+                Point2D((0.36f + offset).coerceIn(0.05f, 0.9f), 0.10f),
+                Point2D((0.64f + offset).coerceIn(0.1f, 0.95f), 0.10f),
+                Point2D((0.64f + offset).coerceIn(0.1f, 0.95f), 0.90f),
+                Point2D((0.36f + offset).coerceIn(0.05f, 0.9f), 0.90f)
+            )
+        )
         _uiState.update {
             it.copy(
                 surfaces = it.surfaces + surface,
@@ -139,15 +167,17 @@ class MappingViewModel : ViewModel() {
         }
     }
 
-    fun assignVideoToSelected(uriString: String, displayName: String) {
+    fun assignVideoToSelected(uriString: String, displayName: String, isImageOrGif: Boolean = false) {
         _uiState.update { state ->
             val s = state.selectedSurface ?: return@update state
             if (s.type == SurfaceType.MASK) {
-                return@update state.copy(statusBanner = "Select a Quad, Triangle, or Circle to assign video")
+                return@update state.copy(statusBanner = "Select a Quad, Triangle, or Circle to assign media")
             }
             state.copy(
                 surfaces = state.surfaces.map {
-                    if (it.id == s.id) it.copy(videoUri = uriString, videoDisplayName = displayName) else it
+                    if (it.id == s.id) {
+                        it.copy(videoUri = uriString, videoDisplayName = displayName, isImageOrGif = isImageOrGif)
+                    } else it
                 },
                 statusBanner = "Loaded $displayName -> ${s.name}"
             )
@@ -155,8 +185,33 @@ class MappingViewModel : ViewModel() {
     }
 
     fun assignGeneratorToSelected(generator: GeneratorType) {
-        updateSelectedSurface { it.copy(videoUri = null, videoDisplayName = null, generator = generator) }
+        updateSelectedSurface {
+            it.copy(videoUri = null, videoDisplayName = null, isImageOrGif = false, generator = generator)
+        }
     }
+
+    fun assignAudioTrack(uriString: String, displayName: String) {
+        _uiState.update {
+            it.copy(
+                audioUri = uriString,
+                audioDisplayName = displayName,
+                audioMuted = false,
+                statusBanner = "Audio track: $displayName"
+            )
+        }
+    }
+
+    fun clearAudioTrack() {
+        _uiState.update {
+            it.copy(audioUri = null, audioDisplayName = null, statusBanner = "Audio track cleared")
+        }
+    }
+
+    fun setAudioVolume(volume: Float) =
+        _uiState.update { it.copy(audioVolume = volume.coerceIn(0f, 1f)) }
+
+    fun toggleAudioMute() =
+        _uiState.update { it.copy(audioMuted = !it.audioMuted) }
 
     fun updateSelectedSurface(transform: (MappingSurface) -> MappingSurface) {
         _uiState.update { state ->
@@ -228,7 +283,16 @@ class MappingViewModel : ViewModel() {
 
     fun exportProjectJson(): String {
         val st = _uiState.value
-        return json.encodeToString(MappingProject(name = st.projectName, surfaces = st.surfaces))
+        return json.encodeToString(
+            MappingProject(
+                name = st.projectName,
+                surfaces = st.surfaces,
+                audioUri = st.audioUri,
+                audioDisplayName = st.audioDisplayName,
+                audioVolume = st.audioVolume,
+                audioMuted = st.audioMuted
+            )
+        )
     }
 
     fun importProjectJson(raw: String) {
@@ -240,6 +304,10 @@ class MappingViewModel : ViewModel() {
                     surfaces = proj.surfaces,
                     selectedId = proj.surfaces.firstOrNull()?.id,
                     selectedPointIdx = -1,
+                    audioUri = proj.audioUri,
+                    audioDisplayName = proj.audioDisplayName,
+                    audioVolume = proj.audioVolume,
+                    audioMuted = proj.audioMuted,
                     statusBanner = "Loaded project: ${proj.name}"
                 )
             }

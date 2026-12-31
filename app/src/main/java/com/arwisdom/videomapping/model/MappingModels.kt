@@ -48,9 +48,10 @@ data class MappingSurface(
     val points: List<Point2D>,
     val meshCols: Int = 1,
     val meshRows: Int = 1,
-    /** Content URI string of a local .mp4 or .avi file, or null to use [generator]. */
+    /** Content URI string of a local .mp4, .avi, or animated .gif file, or null to use [generator]. */
     val videoUri: String? = null,
     val videoDisplayName: String? = null,
+    val isImageOrGif: Boolean = false,
     val generator: GeneratorType = GeneratorType.FACADE_BEAMS,
     val opacity: Float = 1f,
     val blendMode: BlendMode = BlendMode.NORMAL,
@@ -68,7 +69,11 @@ data class MappingSurface(
 data class MappingProject(
     val version: Int = 1,
     val name: String = "ARWISDOM Stage Map",
-    val surfaces: List<MappingSurface> = defaultDemoSurfaces()
+    val surfaces: List<MappingSurface> = defaultDemoSurfaces(),
+    val audioUri: String? = null,
+    val audioDisplayName: String? = null,
+    val audioVolume: Float = 0.85f,
+    val audioMuted: Boolean = false
 )
 
 fun createDefaultSurface(id: String, index: Int, type: SurfaceType): MappingSurface {
