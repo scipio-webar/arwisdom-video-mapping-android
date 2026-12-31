@@ -534,6 +534,57 @@ private fun VideoMappingStudioScreen(
                     ) {
                         val w = size.width
                         val h = size.height
+
+                        // Toggleable Full-Stage Alignment Grid & Center Crosshair (auto-hidden in Output / HDMI mode)
+                        if (state.showStageGrid) {
+                            val cols = 16
+                            val rows = 9
+                            val minorColor = Color(0xFF38BDF8).copy(alpha = 0.22f)
+                            val majorColor = Citrus.copy(alpha = 0.45f)
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+
+                            for (c in 1 until cols) {
+                                val x = w * (c.toFloat() / cols)
+                                val isCenter = c == cols / 2
+                                drawLine(
+                                    color = if (isCenter) majorColor else minorColor,
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, h),
+                                    strokeWidth = if (isCenter) 2f else 1f,
+                                    pathEffect = if (isCenter) dashEffect else null
+                                )
+                            }
+                            for (r in 1 until rows) {
+                                val y = h * (r.toFloat() / rows)
+                                val isCenter = r == rows / 2
+                                drawLine(
+                                    color = if (isCenter) majorColor else minorColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(w, y),
+                                    strokeWidth = if (isCenter) 2f else 1f,
+                                    pathEffect = if (isCenter) dashEffect else null
+                                )
+                            }
+                            // Center bullseye target
+                            drawCircle(
+                                color = majorColor,
+                                radius = 16f,
+                                center = Offset(w * 0.5f, h * 0.5f),
+                                style = Stroke(1.5f)
+                            )
+                            // 5% projector safe-area border
+                            val insetX = w * 0.05f
+                            val insetY = h * 0.05f
+                            val safePath = Path().apply {
+                                moveTo(insetX, insetY)
+                                lineTo(w - insetX, insetY)
+                                lineTo(w - insetX, h - insetY)
+                                lineTo(insetX, h - insetY)
+                                close()
+                            }
+                            drawPath(safePath, Color.White.copy(alpha = 0.18f), style = Stroke(1.2f, pathEffect = dashEffect))
+                        }
+
                         for (s in state.surfaces) {
                             if (!s.visible) continue
                             val isSelected = s.id == state.selectedId
@@ -777,10 +828,16 @@ private fun TopStudioToolbar(
         )
 
         ToolbarChip(
-            label = "Grid",
+            label = "Test Grid",
             highlighted = state.testGridGlobal,
             icon = { Icon(Icons.Default.GridOn, null, modifier = Modifier.size(14.dp)) },
             onClick = { viewModel.toggleTestGrid() }
+        )
+
+        ToolbarChip(
+            label = "Stage Grid",
+            highlighted = state.showStageGrid,
+            onClick = { viewModel.toggleStageGrid() }
         )
 
         ToolbarChip(

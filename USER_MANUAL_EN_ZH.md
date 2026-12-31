@@ -1,7 +1,7 @@
 # ARWISDOM Video Mapping Premium (Android) — User Manual / 使用手冊
 
-**Version / 版本:** `v1.0.4` (`com.arwisdom.videomapping`)  
-**APK Filename / 安裝檔名稱:** `ARWISDOM-VideoMapping-Premium-v1.0.4.apk`  
+**Version / 版本:** `v1.0.5` (`com.arwisdom.videomapping`)  
+**APK Filename / 安裝檔名稱:** `ARWISDOM-VideoMapping-Premium-v1.0.5.apk`  
 **Platform / 平台:** Android 8.0+ (API 26+) · OpenGL ES 3.0 · Media3 ExoPlayer · Camera2 API  
 **Supported Media / 支援格式:**
 - **Video / 影片:** Up to **4K UHD / DCI 4K (`4096×4096` @ 60fps)** — Landscape (`3840×2160`) & Portrait (`2160×3840`), **`.mp4`**, **`.avi`**
@@ -15,7 +15,7 @@
 ## English User Manual
 
 ### 1. Installation
-1. Download **`ARWISDOM-VideoMapping-Premium-v1.0.4.apk`** onto your Android phone or tablet.
+1. Download **`ARWISDOM-VideoMapping-Premium-v1.0.5.apk`** onto your Android phone or tablet.
 2. Open the downloaded `.apk` file. If prompted, enable **Install unknown apps** for your browser or Files app, then tap **Install**.
 3. Launch **ARWISDOM Video Mapping** from your home screen.
 
@@ -42,7 +42,8 @@ The app automatically adapts to both **Landscape** and **Portrait** orientations
 | **`Live Cam`** | Stream your device's **Back or Front Camera** live onto the selected surface with full GPU warping. |
 | **`MP3/WAV`** | Load a synchronized `.mp3` or `.wav` show soundtrack. |
 | **`Play / Pause`** | Start or pause all video surfaces, animated GIFs, shaders, and show audio simultaneously. |
-| **`Grid`** | Toggle the global **Calibration Grid** across all surfaces for alignment. |
+| **`Test Grid`** | Toggle the global **Calibration Grid** inside all surfaces for surface alignment. |
+| **`Stage Grid`** | Toggle the full-screen **16×9 Stage Alignment Grid, Center Crosshair & 5% Safe Frame** (auto-hidden in Output / HDMI mode; snaps when `Snap` is ON). |
 | **`Snap`** | Toggle magnetic vertex & center-line snapping when dragging control points. |
 | **`Save / Load`** | Export or import your complete mapping project as `.json`. |
 | **`Inspector`** | Show or hide the Inspector panel. |
@@ -103,7 +104,7 @@ The app automatically adapts to both **Landscape** and **Portrait** orientations
 ## 繁體中文使用手冊（ARWISDOM 光雕投影映射工作室）
 
 ### 1. 安裝方式
-1. 在 Android 手機或平板下載 **`ARWISDOM-VideoMapping-Premium-v1.0.4.apk`**。
+1. 在 Android 手機或平板下載 **`ARWISDOM-VideoMapping-Premium-v1.0.5.apk`**。
 2. 點擊下載完成的 `.apk` 檔案；若系統提示權限，請開啟「**允許安裝未知應用程式**」，然後點擊「**安裝**」。
 3. 從主畫面開啟 **ARWISDOM Video Mapping** 即可開始創作。
 
@@ -130,7 +131,8 @@ The app automatically adapts to both **Landscape** and **Portrait** orientations
 | **`Live Cam`** | 啟用裝置 **後鏡頭／前鏡頭即時影像串流** 作為光雕視覺來源。 |
 | **`MP3/WAV`** | 載入 **`.mp3` 或 `.wav`** 現場背景配樂，與全域播放同步循環。 |
 | **`Play / Pause`** | 同步播放或暫停所有影片、動態 GIF、光效與背景音訊。 |
-| **`Grid`** | 開啟／關閉全域 **投影校正格線（Calibration Grid）**。 |
+| **`Test Grid`** | 開啟／關閉表面內部全域 **投影校正格線（Calibration Grid）**。 |
+| **`Stage Grid`** | 開啟／關閉全畫面 **16×9 舞台對齊格線、中心十字準星與 5% 安全框**（投影輸出與 HDMI 模式自動隱藏；搭配 `Snap` 可吸附格線）。 |
 | **`Snap`** | 開啟／關閉角點磁性吸附。 |
 | **`Save / Load`** | 匯出或匯入完整專案（`.json`）。 |
 | **`Inspector`** | 顯示或隱藏屬性面板。 |

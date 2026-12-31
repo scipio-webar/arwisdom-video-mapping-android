@@ -31,6 +31,7 @@ data class StudioUiState(
     val selectedPointIdx: Int = -1,
     val playing: Boolean = true,
     val testGridGlobal: Boolean = false,
+    val showStageGrid: Boolean = true,
     val snapEnabled: Boolean = true,
     val presentMode: Boolean = false,
     val inspectorOpen: Boolean = true,
@@ -239,7 +240,7 @@ class MappingViewModel : ViewModel() {
             if (target.locked || pointIdx !in target.points.indices) return@update state
 
             val snapped = if (state.snapEnabled) {
-                snapNormalizedPoint(rawX, rawY, surfaceId, state.surfaces)
+                snapNormalizedPoint(rawX, rawY, surfaceId, state.surfaces, state.showStageGrid)
             } else {
                 Point2D(rawX.coerceIn(0f, 1f), rawY.coerceIn(0f, 1f))
             }
@@ -443,6 +444,7 @@ class MappingViewModel : ViewModel() {
 
     fun togglePlay() = _uiState.update { it.copy(playing = !it.playing) }
     fun toggleTestGrid() = _uiState.update { it.copy(testGridGlobal = !it.testGridGlobal) }
+    fun toggleStageGrid() = _uiState.update { it.copy(showStageGrid = !it.showStageGrid) }
     fun toggleSnap() = _uiState.update { it.copy(snapEnabled = !it.snapEnabled) }
     fun toggleInspector() = _uiState.update { it.copy(inspectorOpen = !it.inspectorOpen) }
     fun setPresentMode(on: Boolean) = _uiState.update { it.copy(presentMode = on) }
@@ -505,7 +507,8 @@ class MappingViewModel : ViewModel() {
         x: Float,
         y: Float,
         ignoreId: String,
-        surfaces: List<MappingSurface>
+        surfaces: List<MappingSurface>,
+        snapToGrid: Boolean = false
     ): Point2D {
         val thresh = 0.016f
         var sx = x.coerceIn(0f, 1f)
@@ -522,6 +525,14 @@ class MappingViewModel : ViewModel() {
         for (g in floatArrayOf(0f, 0.5f, 1f)) {
             if (abs(g - sx) < thresh * 0.7f) sx = g
             if (abs(g - sy) < thresh * 0.7f) sy = g
+        }
+        if (snapToGrid) {
+            val gridStepX = 1f / 16f
+            val gridStepY = 1f / 9f
+            val nearestX = kotlin.math.round(sx / gridStepX) * gridStepX
+            val nearestY = kotlin.math.round(sy / gridStepY) * gridStepY
+            if (abs(nearestX - sx) < 0.011f) sx = nearestX.coerceIn(0f, 1f)
+            if (abs(nearestY - sy) < 0.011f) sy = nearestY.coerceIn(0f, 1f)
         }
         return Point2D(sx, sy)
     }
