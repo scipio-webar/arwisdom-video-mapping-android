@@ -10,6 +10,7 @@ import com.arwisdom.videomapping.model.GeneratorType
 import com.arwisdom.videomapping.model.MappingSurface
 import com.arwisdom.videomapping.model.SurfaceType
 import com.arwisdom.videomapping.video.AnimatedGifTexture
+import com.arwisdom.videomapping.video.CameraSurfaceSource
 import com.arwisdom.videomapping.video.VideoSurfacePlayer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -28,9 +29,10 @@ data class RenderSnapshot(
 /**
  * OpenGL ES 3.0 Video Mapping Renderer supporting:
  * - Exact 3x3 inverse homography perspective warping for Quad & Circle surfaces
- * - 2x2..4x4 Mesh grid warping for curved projection surfaces
- * - Triangle & ear-clipped Blackout Mask polygons
+ * - 2x2..8x8 Mesh grid warping for curved projection surfaces (Cones, Spheres, Domes)
+ * - Triangle, textured Polygon & ear-clipped Blackout Mask polygons
  * - Hardware-accelerated up to 4K MP4 & AVI video textures (GL_TEXTURE_EXTERNAL_OES)
+ * - Live Camera2 livestream textures (Back & Front camera, GL_TEXTURE_EXTERNAL_OES)
  * - Animated GIF & static image textures (GL_TEXTURE_2D)
  * - Real-time GLSL procedural shaders (Calibration Grid, Facade Beams, Liquid Aurora)
  */
@@ -42,6 +44,7 @@ class MappingGlRenderer(
     private val snapshotRef = AtomicReference(RenderSnapshot())
     private val videoPlayers = ConcurrentHashMap<String, VideoSurfacePlayer>()
     private val gifTextures = ConcurrentHashMap<String, AnimatedGifTexture>()
+    private var cameraSource: CameraSurfaceSource? = null
 
     private var videoProgram = 0
     private var imageProgram = 0
@@ -81,13 +84,29 @@ class MappingGlRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         // Release ExoPlayers & GIF textures for deleted or switched surfaces
-        val activeVideoIds = snap.surfaces.filter { it.videoUri != null && !it.isImageOrGif && it.type != SurfaceType.MASK }.map { it.id }.toSet()
+        val activeVideoIds = snap.surfaces.filter { it.videoUri != null && !it.isImageOrGif && !it.useLiveCamera && it.type != SurfaceType.MASK }.map { it.id }.toSet()
         for (id in videoPlayers.keys.toList()) {
             if (id !in activeVideoIds) videoPlayers.remove(id)?.release()
         }
-        val activeGifIds = snap.surfaces.filter { it.videoUri != null && it.isImageOrGif && it.type != SurfaceType.MASK }.map { it.id }.toSet()
+        val activeGifIds = snap.surfaces.filter { it.videoUri != null && it.isImageOrGif && !it.useLiveCamera && it.type != SurfaceType.MASK }.map { it.id }.toSet()
         for (id in gifTextures.keys.toList()) {
             if (id !in activeGifIds) gifTextures.remove(id)?.release()
+        }
+
+        // Manage shared Camera2 livestream texture
+        val camSurface = snap.surfaces.firstOrNull { it.visible && it.useLiveCamera && it.type != SurfaceType.MASK }
+        val activeCamera: CameraSurfaceSource? = if (camSurface != null && !snap.testGridGlobal) {
+            val cam = cameraSource ?: CameraSurfaceSource(context, onVideoError).also {
+                it.initGlTexture()
+                cameraSource = it
+            }
+            cam.ensureStarted(camSurface.cameraFacingFront)
+            cam.updateTexImageIfReady()
+            cam
+        } else {
+            cameraSource?.release()
+            cameraSource = null
+            null
         }
 
         for (s in snap.surfaces) {
@@ -100,8 +119,9 @@ class MappingGlRenderer(
             }
 
             val mediaUri = s.videoUri
-            val useVideo = !snap.testGridGlobal && s.type != SurfaceType.MASK && mediaUri != null && !s.isImageOrGif
-            val useGif = !snap.testGridGlobal && s.type != SurfaceType.MASK && mediaUri != null && s.isImageOrGif
+            val useCam = !snap.testGridGlobal && s.type != SurfaceType.MASK && s.useLiveCamera && activeCamera != null
+            val useVideo = !useCam && !snap.testGridGlobal && s.type != SurfaceType.MASK && mediaUri != null && !s.isImageOrGif
+            val useGif = !useCam && !snap.testGridGlobal && s.type != SurfaceType.MASK && mediaUri != null && s.isImageOrGif
 
             val player = if (useVideo && mediaUri != null) {
                 val vp = videoPlayers.getOrPut(s.id) {
@@ -121,7 +141,7 @@ class MappingGlRenderer(
             } else null
 
             val prog = when {
-                player != null -> videoProgram
+                useCam || player != null -> videoProgram
                 gifTex != null -> imageProgram
                 else -> procProgram
             }
@@ -152,8 +172,16 @@ class MappingGlRenderer(
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uUvRot"), s.rotationDeg.toFloat())
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uBrightness"), s.brightness)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uContrast"), s.contrast)
+            GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uBgRemoveMode"), s.bgRemoveMode.shaderId)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uBgThreshold"), s.bgRemoveThreshold)
 
             when {
+                useCam && activeCamera != null -> {
+                    GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                    GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, activeCamera.oesTextureId)
+                    GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uVideoTex"), 0)
+                    GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(prog, "uStMatrix"), 1, false, activeCamera.stMatrix, 0)
+                }
                 player != null -> {
                     GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                     GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, player.oesTextureId)
@@ -187,6 +215,8 @@ class MappingGlRenderer(
     fun releaseAllPlayers() {
         for (id in videoPlayers.keys.toList()) videoPlayers.remove(id)?.release()
         for (id in gifTextures.keys.toList()) gifTextures.remove(id)?.release()
+        cameraSource?.release()
+        cameraSource = null
     }
 
     private data class Geometry(
@@ -264,6 +294,29 @@ class MappingGlRenderer(
                     mode = 1,
                     invH = identity
                 )
+            }
+            s.type == SurfaceType.POLYGON && s.points.size >= 3 -> {
+                val tris = HomographyMath.triangulatePolygon(s.points)
+                var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
+                var minY = Float.POSITIVE_INFINITY; var maxY = Float.NEGATIVE_INFINITY
+                for (pt in s.points) {
+                    if (pt.x < minX) minX = pt.x
+                    if (pt.x > maxX) maxX = pt.x
+                    if (pt.y < minY) minY = pt.y
+                    if (pt.y > maxY) maxY = pt.y
+                }
+                val spanX = (maxX - minX).coerceAtLeast(1e-4f)
+                val spanY = (maxY - minY).coerceAtLeast(1e-4f)
+                val pos = FloatArray(tris.size * 2)
+                val uv = FloatArray(tris.size * 2)
+                for (i in tris.indices) {
+                    val p = s.points[tris[i]]
+                    pos[i * 2] = p.x
+                    pos[i * 2 + 1] = p.y
+                    uv[i * 2] = (p.x - minX) / spanX
+                    uv[i * 2 + 1] = (p.y - minY) / spanY
+                }
+                Geometry(pos, uv, tris.size, 1, identity)
             }
             s.type == SurfaceType.MASK && s.points.size >= 3 -> {
                 val tris = HomographyMath.triangulatePolygon(s.points)
@@ -350,6 +403,42 @@ class MappingGlRenderer(
                 else if (rotDeg >= 225.0) s = vec2(s.y, 1.0 - s.x);
                 return s;
             }
+            float computeBgAlpha(vec3 rgb, vec3 cornerRgb, int mode, float thresh) {
+                if (mode == 0) return 1.0;
+                float soft = max(0.06, thresh * 0.45);
+                if (mode == 1) {
+                    // Auto-Detect from frame corner sample
+                    float d = length(rgb - cornerRgb);
+                    return smoothstep(thresh * 0.65, thresh * 0.65 + soft, d);
+                } else if (mode == 2) {
+                    // Black / Dark Luma Key
+                    float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
+                    return smoothstep(thresh * 0.6, thresh * 0.6 + soft, luma);
+                } else if (mode == 3) {
+                    // Green Screen Chroma Key
+                    float excess = rgb.g - max(rgb.r, rgb.b);
+                    return 1.0 - smoothstep(max(0.02, 0.36 - thresh * 0.55), max(0.08, 0.36 - thresh * 0.55 + soft), excess);
+                } else if (mode == 4) {
+                    // Blue Screen Chroma Key
+                    float excess = rgb.b - max(rgb.r, rgb.g);
+                    return 1.0 - smoothstep(max(0.02, 0.36 - thresh * 0.55), max(0.08, 0.36 - thresh * 0.55 + soft), excess);
+                } else if (mode == 5) {
+                    // White / Bright Luma Key
+                    float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
+                    return 1.0 - smoothstep(1.0 - thresh - soft, 1.0 - thresh, luma);
+                }
+                return 1.0;
+            }
+            vec3 suppressSpill(vec3 rgb, int mode) {
+                if (mode == 3) {
+                    float m = max(rgb.r, rgb.b);
+                    if (rgb.g > m) rgb.g = mix(rgb.g, m, 0.65);
+                } else if (mode == 4) {
+                    float m = max(rgb.r, rgb.g);
+                    if (rgb.b > m) rgb.b = mix(rgb.b, m, 0.65);
+                }
+                return rgb;
+            }
         """
 
         private const val FS_VIDEO_SRC = """#version 300 es
@@ -365,6 +454,8 @@ class MappingGlRenderer(
             uniform float uUvRot;
             uniform float uBrightness;
             uniform float uContrast;
+            uniform int uBgRemoveMode;
+            uniform float uBgThreshold;
             in vec2 vNormPos;
             in vec2 vUv;
             out vec4 fragColor;
@@ -374,11 +465,19 @@ class MappingGlRenderer(
                 float edgeAlpha = computeEdgeAlpha(uv, uMode, uFeather);
                 if (edgeAlpha <= 0.001) discard;
                 vec2 tuv = transformUv(uv, uFlip, uUvRot);
-                // SurfaceTexture uses OpenGL bottom-left origin; flip Y before applying stMatrix
                 vec4 stUv = uStMatrix * vec4(tuv.x, 1.0 - tuv.y, 0.0, 1.0);
                 vec4 tex = texture(uVideoTex, clamp(stUv.xy, 0.0, 1.0));
-                vec3 col = ((tex.rgb - 0.5) * uContrast + 0.5) * uBrightness;
-                fragColor = vec4(clamp(col, 0.0, 1.0), tex.a * uOpacity * edgeAlpha);
+                vec3 cornerRgb = vec3(0.0);
+                if (uBgRemoveMode == 1) {
+                    vec4 cUv = uStMatrix * vec4(0.02, 0.98, 0.0, 1.0);
+                    cornerRgb = texture(uVideoTex, clamp(cUv.xy, 0.0, 1.0)).rgb;
+                }
+                float bgAlpha = computeBgAlpha(tex.rgb, cornerRgb, uBgRemoveMode, uBgThreshold);
+                float finalAlpha = tex.a * uOpacity * edgeAlpha * bgAlpha;
+                if (finalAlpha <= 0.005) discard;
+                vec3 cleanRgb = suppressSpill(tex.rgb, uBgRemoveMode);
+                vec3 col = ((cleanRgb - 0.5) * uContrast + 0.5) * uBrightness;
+                fragColor = vec4(clamp(col, 0.0, 1.0), finalAlpha);
             }
         """
 
@@ -393,6 +492,8 @@ class MappingGlRenderer(
             uniform float uUvRot;
             uniform float uBrightness;
             uniform float uContrast;
+            uniform int uBgRemoveMode;
+            uniform float uBgThreshold;
             in vec2 vNormPos;
             in vec2 vUv;
             out vec4 fragColor;
@@ -403,8 +504,13 @@ class MappingGlRenderer(
                 if (edgeAlpha <= 0.001) discard;
                 vec2 tuv = transformUv(uv, uFlip, uUvRot);
                 vec4 tex = texture(uImageTex, clamp(tuv, 0.0, 1.0));
-                vec3 col = ((tex.rgb - 0.5) * uContrast + 0.5) * uBrightness;
-                fragColor = vec4(clamp(col, 0.0, 1.0), tex.a * uOpacity * edgeAlpha);
+                vec3 cornerRgb = (uBgRemoveMode == 1) ? texture(uImageTex, vec2(0.02, 0.02)).rgb : vec3(0.0);
+                float bgAlpha = computeBgAlpha(tex.rgb, cornerRgb, uBgRemoveMode, uBgThreshold);
+                float finalAlpha = tex.a * uOpacity * edgeAlpha * bgAlpha;
+                if (finalAlpha <= 0.005) discard;
+                vec3 cleanRgb = suppressSpill(tex.rgb, uBgRemoveMode);
+                vec3 col = ((cleanRgb - 0.5) * uContrast + 0.5) * uBrightness;
+                fragColor = vec4(clamp(col, 0.0, 1.0), finalAlpha);
             }
         """
 

@@ -56,4 +56,33 @@ class HomographyMathTest {
         assertEquals(6, tris.size)
         assertTrue(HomographyMath.pointInPolygon(0.5f, 0.5f, quad))
     }
+
+    @Test
+    fun stepParserExtractsAndAutoFitsCartesianPoints() {
+        val sampleStep = """
+            ISO-10303-21;
+            DATA;
+            #10 = CARTESIAN_POINT('Origin', (0.0, 0.0, 0.0));
+            #11 = CARTESIAN_POINT('Top', (50.0, 120.0, 10.0));
+            #12 = CARTESIAN_POINT('Right', (100.0, 0.0, -5.0));
+            #13 = CARTESIAN_POINT('Inner', (40.0, 30.0, 2.0));
+            ENDSEC;
+        """.trimIndent()
+        val pts = com.arwisdom.videomapping.cad.StepModelParser.extractPoints(sampleStep)
+        assertEquals(4, pts.size)
+        val (fitted, bounds) = com.arwisdom.videomapping.cad.StepModelParser.projectAndAutoFit(pts)
+        assertEquals(4, fitted.size)
+        assertTrue(bounds.left >= 0.08f && bounds.right <= 0.92f)
+        assertTrue(bounds.top >= 0.08f && bounds.bottom <= 0.92f)
+        val hull = com.arwisdom.videomapping.cad.StepModelParser.computeConvexHull(fitted)
+        assertEquals(3, hull.size)
+    }
+
+    @Test
+    fun coneAndSpherePresetsGenerate49ControlPoints() {
+        val cone = com.arwisdom.videomapping.model.createConeMeshSurface("c1", 1)
+        val sphere = com.arwisdom.videomapping.model.createSphereMeshSurface("s1", 2)
+        assertEquals(49, cone.points.size)
+        assertEquals(49, sphere.points.size)
+    }
 }

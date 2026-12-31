@@ -1,6 +1,8 @@
 package com.arwisdom.videomapping.viewmodel
 
+import android.graphics.Bitmap
 import androidx.lifecycle.ViewModel
+import com.arwisdom.videomapping.cad.NormalizedRect
 import com.arwisdom.videomapping.gl.RenderSnapshot
 import com.arwisdom.videomapping.math.HomographyMath
 import com.arwisdom.videomapping.model.GeneratorType
@@ -8,7 +10,9 @@ import com.arwisdom.videomapping.model.MappingProject
 import com.arwisdom.videomapping.model.MappingSurface
 import com.arwisdom.videomapping.model.Point2D
 import com.arwisdom.videomapping.model.SurfaceType
+import com.arwisdom.videomapping.model.createConeMeshSurface
 import com.arwisdom.videomapping.model.createDefaultSurface
+import com.arwisdom.videomapping.model.createSphereMeshSurface
 import com.arwisdom.videomapping.model.defaultDemoSurfaces
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +38,10 @@ data class StudioUiState(
     val audioDisplayName: String? = null,
     val audioVolume: Float = 0.85f,
     val audioMuted: Boolean = false,
+    val referenceGuideBitmap: Bitmap? = null,
+    val referenceGuideName: String? = null,
+    val referenceGuideOpacity: Float = 0.50f,
+    val showReferenceGuide: Boolean = true,
     val statusBanner: String? = null
 ) {
     val selectedSurface: MappingSurface?
@@ -94,6 +102,130 @@ class MappingViewModel : ViewModel() {
         }
     }
 
+    fun addConeMesh() {
+        val idx = nextId++
+        val surface = createConeMeshSurface("surf-$idx", idx)
+        _uiState.update {
+            it.copy(
+                surfaces = it.surfaces + surface,
+                selectedId = surface.id,
+                selectedPointIdx = -1,
+                statusBanner = "Added ${surface.name} (6x6 Curved)"
+            )
+        }
+    }
+
+    fun addSphereMesh() {
+        val idx = nextId++
+        val surface = createSphereMeshSurface("surf-$idx", idx)
+        _uiState.update {
+            it.copy(
+                surfaces = it.surfaces + surface,
+                selectedId = surface.id,
+                selectedPointIdx = -1,
+                statusBanner = "Added ${surface.name} (6x6 Dome)"
+            )
+        }
+    }
+
+    fun applyFittedReferenceGuide(
+        bitmap: Bitmap,
+        name: String,
+        bounds: NormalizedRect,
+        meshGrid: Int = 6,
+        cadPointCount: Int? = null
+    ) {
+        val idx = nextId++
+        val corners = listOf(
+            Point2D(bounds.left, bounds.top),
+            Point2D(bounds.right, bounds.top),
+            Point2D(bounds.right, bounds.bottom),
+            Point2D(bounds.left, bounds.bottom)
+        )
+        val fittedPts = HomographyMath.buildMeshGridPoints(corners, meshGrid, meshGrid)
+        val surface = MappingSurface(
+            id = "surf-$idx",
+            name = "${name.substringBeforeLast('.')} Mesh",
+            type = SurfaceType.QUAD,
+            points = fittedPts,
+            meshCols = meshGrid,
+            meshRows = meshGrid,
+            generator = GeneratorType.CALIBRATION_GRID
+        )
+        val detail = if (cadPointCount != null) "$cadPointCount CAD pts" else "auto-fitted"
+        _uiState.update {
+            it.copy(
+                referenceGuideBitmap = bitmap,
+                referenceGuideName = name,
+                showReferenceGuide = true,
+                surfaces = it.surfaces + surface,
+                selectedId = surface.id,
+                selectedPointIdx = -1,
+                statusBanner = "Fitted $name ($detail) — drag ${meshGrid}x$meshGrid mesh points to fine-tune"
+            )
+        }
+    }
+
+    fun setReferenceGuideOpacity(opacity: Float) =
+        _uiState.update { it.copy(referenceGuideOpacity = opacity.coerceIn(0f, 1f)) }
+
+    fun toggleReferenceGuide() =
+        _uiState.update { it.copy(showReferenceGuide = !it.showReferenceGuide) }
+
+    fun clearReferenceGuide() =
+        _uiState.update { it.copy(referenceGuideBitmap = null, referenceGuideName = null, statusBanner = "Blueprint cleared") }
+
+    fun insertVertexOnNearestEdge(nx: Float, ny: Float) {
+        _uiState.update { state ->
+            val s = state.selectedSurface ?: return@update state
+            if (s.locked || (s.type != SurfaceType.POLYGON && s.type != SurfaceType.MASK)) return@update state
+            if (s.points.size >= 48) return@update state
+
+            var bestIdx = -1
+            var bestDist = 0.06f
+            for (i in s.points.indices) {
+                val a = s.points[i]
+                val b = s.points[(i + 1) % s.points.size]
+                val d = distToSegment(nx, ny, a.x, a.y, b.x, b.y)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestIdx = i + 1
+                }
+            }
+            if (bestIdx == -1) return@update state
+            val pts = s.points.toMutableList()
+            pts.add(bestIdx, Point2D(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f)))
+            state.copy(
+                surfaces = state.surfaces.map { if (it.id == s.id) it.copy(points = pts) else it },
+                selectedPointIdx = bestIdx,
+                statusBanner = "Added vertex (${pts.size} pts)"
+            )
+        }
+    }
+
+    fun removeSelectedVertex() {
+        _uiState.update { state ->
+            val s = state.selectedSurface ?: return@update state
+            if (s.locked || (s.type != SurfaceType.POLYGON && s.type != SurfaceType.MASK)) return@update state
+            if (s.points.size <= 3 || state.selectedPointIdx !in s.points.indices) return@update state
+            val pts = s.points.toMutableList()
+            pts.removeAt(state.selectedPointIdx)
+            state.copy(
+                surfaces = state.surfaces.map { if (it.id == s.id) it.copy(points = pts) else it },
+                selectedPointIdx = -1,
+                statusBanner = "Removed vertex (${pts.size} pts)"
+            )
+        }
+    }
+
+    private fun distToSegment(px: Float, py: Float, x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x2 - x1; val dy = y2 - y1
+        val l2 = dx * dx + dy * dy
+        if (l2 < 1e-8f) return hypot(px - x1, py - y1)
+        val t = (((px - x1) * dx + (py - y1) * dy) / l2).coerceIn(0f, 1f)
+        return hypot(px - (x1 + t * dx), py - (y1 + t * dy))
+    }
+
     fun selectSurface(id: String?, pointIdx: Int = -1) {
         _uiState.update { it.copy(selectedId = id, selectedPointIdx = pointIdx) }
     }
@@ -144,7 +276,7 @@ class MappingViewModel : ViewModel() {
     }
 
     fun setMeshSubdivision(n: Int) {
-        val clamped = n.coerceIn(1, 4)
+        val clamped = n.coerceIn(1, 8)
         _uiState.update { state ->
             val s = state.selectedSurface ?: return@update state
             if (s.type != SurfaceType.QUAD || s.meshCols == clamped) return@update state
@@ -171,12 +303,17 @@ class MappingViewModel : ViewModel() {
         _uiState.update { state ->
             val s = state.selectedSurface ?: return@update state
             if (s.type == SurfaceType.MASK) {
-                return@update state.copy(statusBanner = "Select a Quad, Triangle, or Circle to assign media")
+                return@update state.copy(statusBanner = "Select a Quad, Cone, Sphere, Polygon, Triangle, or Circle to assign media")
             }
             state.copy(
                 surfaces = state.surfaces.map {
                     if (it.id == s.id) {
-                        it.copy(videoUri = uriString, videoDisplayName = displayName, isImageOrGif = isImageOrGif)
+                        it.copy(
+                            videoUri = uriString,
+                            videoDisplayName = displayName,
+                            isImageOrGif = isImageOrGif,
+                            useLiveCamera = false
+                        )
                     } else it
                 },
                 statusBanner = "Loaded $displayName -> ${s.name}"
@@ -184,9 +321,39 @@ class MappingViewModel : ViewModel() {
         }
     }
 
+    fun assignLiveCameraToSelected(facingFront: Boolean = false) {
+        _uiState.update { state ->
+            val s = state.selectedSurface ?: return@update state
+            if (s.type == SurfaceType.MASK) {
+                return@update state.copy(statusBanner = "Select a non-Mask surface for Live Camera")
+            }
+            val label = if (facingFront) "Live Front Cam" else "Live Back Cam"
+            state.copy(
+                surfaces = state.surfaces.map {
+                    if (it.id == s.id) {
+                        it.copy(
+                            videoUri = null,
+                            videoDisplayName = label,
+                            isImageOrGif = false,
+                            useLiveCamera = true,
+                            cameraFacingFront = facingFront
+                        )
+                    } else it
+                },
+                statusBanner = "$label -> ${s.name}"
+            )
+        }
+    }
+
     fun assignGeneratorToSelected(generator: GeneratorType) {
         updateSelectedSurface {
-            it.copy(videoUri = null, videoDisplayName = null, isImageOrGif = false, generator = generator)
+            it.copy(
+                videoUri = null,
+                videoDisplayName = null,
+                isImageOrGif = false,
+                useLiveCamera = false,
+                generator = generator
+            )
         }
     }
 

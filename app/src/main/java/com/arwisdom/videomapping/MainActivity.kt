@@ -1,8 +1,11 @@
 package com.arwisdom.videomapping
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
 import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.opengl.GLSurfaceView
@@ -16,6 +19,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -39,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Architecture
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -57,6 +62,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -81,12 +87,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -97,12 +106,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.arwisdom.videomapping.audio.ShowAudioPlayer
+import com.arwisdom.videomapping.cad.NormalizedRect
+import com.arwisdom.videomapping.cad.StepModelParser
 import com.arwisdom.videomapping.gl.MappingGlRenderer
 import com.arwisdom.videomapping.math.HomographyMath
+import com.arwisdom.videomapping.model.BgRemoveMode
 import com.arwisdom.videomapping.model.BlendMode
 import com.arwisdom.videomapping.model.GeneratorType
 import com.arwisdom.videomapping.model.MappingSurface
@@ -296,6 +309,84 @@ private fun VideoMappingStudioScreen(
         }
     }
 
+    // SAF Picker for Stage Blueprint (.stp / .step 3D CAD OR .jpg / .png photo) -> Auto-Fit to Screen
+    val blueprintPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val name = queryDisplayName(context, uri) ?: "Blueprint"
+            val isStep = name.endsWith(".stp", ignoreCase = true) ||
+                name.endsWith(".step", ignoreCase = true)
+            runCatching {
+                if (isStep) {
+                    val stepText = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    val guide = stepText?.let { StepModelParser.parseToGuideBitmap(it, 1280, 720) }
+                    if (guide != null) {
+                        viewModel.applyFittedReferenceGuide(
+                            bitmap = guide.bitmap,
+                            name = name,
+                            bounds = guide.normalizedBounds,
+                            meshGrid = 6,
+                            cadPointCount = guide.pointCount
+                        )
+                    } else {
+                        viewModel.setStatusBanner("Could not extract 3D points from STEP file")
+                    }
+                } else {
+                    val bmp = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                    if (bmp != null) {
+                        // Compute aspect-correct normalized bounding rect matching ContentScale.Fit on 16:9 stage
+                        val stageAspect = 16f / 9f
+                        val imgAspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+                        val normW: Float
+                        val normH: Float
+                        if (imgAspect > stageAspect) {
+                            normW = 0.92f
+                            normH = (0.92f * (stageAspect / imgAspect)).coerceIn(0.15f, 0.92f)
+                        } else {
+                            normH = 0.92f
+                            normW = (0.92f * (imgAspect / stageAspect)).coerceIn(0.15f, 0.92f)
+                        }
+                        val left = (1f - normW) * 0.5f
+                        val top = (1f - normH) * 0.5f
+                        viewModel.applyFittedReferenceGuide(
+                            bitmap = bmp,
+                            name = name,
+                            bounds = NormalizedRect(left, top, left + normW, top + normH),
+                            meshGrid = 6
+                        )
+                    } else {
+                        viewModel.setStatusBanner("Could not decode JPG/PNG blueprint image")
+                    }
+                }
+            }.onFailure {
+                viewModel.setStatusBanner("Blueprint import error: ${it.message}")
+            }
+        }
+    }
+
+    var pendingCameraFront by remember { mutableStateOf(false) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.assignLiveCameraToSelected(facingFront = pendingCameraFront)
+        } else {
+            viewModel.setStatusBanner("Camera permission denied")
+        }
+    }
+
+    fun launchLiveCamera(facingFront: Boolean = false) {
+        pendingCameraFront = facingFront
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            viewModel.assignLiveCameraToSelected(facingFront = facingFront)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     fun launchVideoPicker() {
         videoPickerLauncher.launch(
             arrayOf("video/mp4", "video/x-msvideo", "video/avi", "video/*", "image/gif", "image/*")
@@ -305,6 +396,12 @@ private fun VideoMappingStudioScreen(
     fun launchAudioPicker() {
         audioPickerLauncher.launch(
             arrayOf("audio/mpeg", "audio/wav", "audio/x-wav", "audio/vnd.wave", "audio/*")
+        )
+    }
+
+    fun launchBlueprintPicker() {
+        blueprintPickerLauncher.launch(
+            arrayOf("image/jpeg", "image/png", "image/webp", "application/octet-stream", "text/plain", "*/*")
         )
     }
 
@@ -319,6 +416,8 @@ private fun VideoMappingStudioScreen(
                 viewModel = viewModel,
                 onPickVideo = ::launchVideoPicker,
                 onPickAudio = ::launchAudioPicker,
+                onPickBlueprint = ::launchBlueprintPicker,
+                onPickLiveCamera = { launchLiveCamera(false) },
                 onExportJson = { exportJsonLauncher.launch("arwisdom-mapping-project.json") },
                 onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "*/*")) }
             )
@@ -327,7 +426,7 @@ private fun VideoMappingStudioScreen(
         val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
 
         val stageContent: @Composable (Modifier) -> Unit = { stageModifier ->
-            // Main OpenGL ES 3.0 Projection Stage + Interactive Touch Warp Overlay
+            // Main OpenGL ES 3.0 Projection Stage + Blueprint Guide + Interactive Touch Warp Overlay
             Box(
                 modifier = stageModifier.background(Color.Black)
             ) {
@@ -348,18 +447,37 @@ private fun VideoMappingStudioScreen(
                     }
                 )
 
+                // Translucent Auto-Fitted .STP / .JPG Blueprint Overlay (hidden in Output / HDMI mode)
+                if (!state.presentMode && state.showReferenceGuide && state.referenceGuideBitmap != null) {
+                    Image(
+                        bitmap = state.referenceGuideBitmap.asImageBitmap(),
+                        contentDescription = "Stage Blueprint",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .alpha(state.referenceGuideOpacity)
+                    )
+                }
+
                 // Interactive Vector Handle Overlay (hidden in Present / Output mode)
                 if (!state.presentMode) {
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(state.surfaces, state.selectedId, stageSize) {
-                                detectTapGestures { offset ->
-                                    val nx = offset.x / stageSize.width.coerceAtLeast(1)
-                                    val ny = offset.y / stageSize.height.coerceAtLeast(1)
-                                    val hit = findTopSurfaceAt(nx, ny, state.surfaces)
-                                    viewModel.selectSurface(hit?.id, -1)
-                                }
+                                detectTapGestures(
+                                    onTap = { offset ->
+                                        val nx = offset.x / stageSize.width.coerceAtLeast(1)
+                                        val ny = offset.y / stageSize.height.coerceAtLeast(1)
+                                        val hit = findTopSurfaceAt(nx, ny, state.surfaces)
+                                        viewModel.selectSurface(hit?.id, -1)
+                                    },
+                                    onDoubleTap = { offset ->
+                                        val nx = offset.x / stageSize.width.coerceAtLeast(1)
+                                        val ny = offset.y / stageSize.height.coerceAtLeast(1)
+                                        viewModel.insertVertexOnNearestEdge(nx, ny)
+                                    }
+                                )
                             }
                             .pointerInput(state.surfaces, state.selectedId, stageSize) {
                                 detectDragGestures(
@@ -522,6 +640,8 @@ private fun VideoMappingStudioScreen(
                         viewModel = viewModel,
                         onPickVideo = ::launchVideoPicker,
                         onPickAudio = ::launchAudioPicker,
+                        onPickBlueprint = ::launchBlueprintPicker,
+                        onPickLiveCamera = ::launchLiveCamera,
                         modifier = Modifier.fillMaxWidth().height(290.dp)
                     )
                 }
@@ -535,6 +655,8 @@ private fun VideoMappingStudioScreen(
                         viewModel = viewModel,
                         onPickVideo = ::launchVideoPicker,
                         onPickAudio = ::launchAudioPicker,
+                        onPickBlueprint = ::launchBlueprintPicker,
+                        onPickLiveCamera = ::launchLiveCamera,
                         modifier = Modifier.width(272.dp).fillMaxHeight()
                     )
                 }
@@ -549,6 +671,8 @@ private fun TopStudioToolbar(
     viewModel: MappingViewModel,
     onPickVideo: () -> Unit,
     onPickAudio: () -> Unit,
+    onPickBlueprint: () -> Unit,
+    onPickLiveCamera: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
 ) {
@@ -563,7 +687,7 @@ private fun TopStudioToolbar(
     ) {
         Surface(color = Cobalt, shape = RoundedCornerShape(6.dp)) {
             Text(
-                text = "ARWISDOM MAP",
+                text = "ARWISDOM PREMIUM",
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Black,
@@ -586,9 +710,27 @@ private fun TopStudioToolbar(
 
         ToolbarChip("+ Quad", onClick = { viewModel.addSurface(SurfaceType.QUAD) })
         ToolbarChip("+ 9:16", onClick = { viewModel.addPortraitQuad() })
+        ToolbarChip("+ Cone", onClick = { viewModel.addConeMesh() })
+        ToolbarChip("+ Sphere", onClick = { viewModel.addSphereMesh() })
+        ToolbarChip("+ Poly", onClick = { viewModel.addSurface(SurfaceType.POLYGON) })
         ToolbarChip("+ Tri", onClick = { viewModel.addSurface(SurfaceType.TRIANGLE) })
         ToolbarChip("+ Circle", onClick = { viewModel.addSurface(SurfaceType.CIRCLE) })
         ToolbarChip("+ Mask", onClick = { viewModel.addSurface(SurfaceType.MASK) })
+
+        ToolbarChip(
+            label = "STP/JPG",
+            highlighted = state.referenceGuideBitmap != null,
+            highlightColor = Citrus,
+            icon = {
+                Icon(
+                    Icons.Default.Architecture,
+                    null,
+                    modifier = Modifier.size(14.dp),
+                    tint = if (state.referenceGuideBitmap != null) Ink else Color.White
+                )
+            },
+            onClick = onPickBlueprint
+        )
 
         ToolbarChip(
             label = "MP4/AVI/GIF",
@@ -596,6 +738,15 @@ private fun TopStudioToolbar(
             highlightColor = Cobalt,
             icon = { Icon(Icons.Default.VideoFile, null, modifier = Modifier.size(14.dp), tint = Color.White) },
             onClick = onPickVideo
+        )
+
+        val camActive = state.selectedSurface?.useLiveCamera == true
+        ToolbarChip(
+            label = "Live Cam",
+            highlighted = camActive,
+            highlightColor = Vermilion,
+            icon = { Icon(Icons.Default.Videocam, null, modifier = Modifier.size(14.dp), tint = Color.White) },
+            onClick = onPickLiveCamera
         )
 
         ToolbarChip(
@@ -700,6 +851,8 @@ private fun InspectorSidebar(
     viewModel: MappingViewModel,
     onPickVideo: () -> Unit,
     onPickAudio: () -> Unit,
+    onPickBlueprint: () -> Unit,
+    onPickLiveCamera: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -756,6 +909,44 @@ private fun InspectorSidebar(
                         )
                     }
                 }
+            }
+        }
+
+        // Stage Blueprint (.STP CAD / .JPG Photo) Auto-Fit Guide
+        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        Text("STAGE BLUEPRINT (STP / JPG)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(
+                onClick = onPickBlueprint,
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Color.White),
+                modifier = Modifier.weight(1f).height(34.dp)
+            ) {
+                Icon(Icons.Default.Architecture, null, modifier = Modifier.size(14.dp), tint = Citrus)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = state.referenceGuideName ?: "Upload .STP / .JPG",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    fontSize = 11.sp
+                )
+            }
+            if (state.referenceGuideBitmap != null) {
+                IconButton(onClick = { viewModel.clearReferenceGuide() }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Close, "Clear Blueprint", tint = Vermilion, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+        if (state.referenceGuideBitmap != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Show Blueprint Guide", color = Color.White, fontSize = 11.sp)
+                Switch(checked = state.showReferenceGuide, onCheckedChange = { viewModel.toggleReferenceGuide() })
+            }
+            LabeledSlider("Guide Alpha", state.referenceGuideOpacity, 0f..1f) { v ->
+                viewModel.setReferenceGuideOpacity(v)
             }
         }
 
@@ -837,11 +1028,14 @@ private fun InspectorSidebar(
             }
         }
 
-        // Mesh Grid Subdivision (Quad only)
+        // Mesh Grid Subdivision (Quad / Cone / Sphere / Fitted Blueprint Mesh)
         if (sel.type == SurfaceType.QUAD) {
-            Text("WARP MESH GRID", color = Color.LightGray, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
-                listOf(1, 2, 3, 4).forEach { n ->
+            Text("WARP MESH GRID (${sel.points.size} PTS)", color = Color.LightGray, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+            ) {
+                listOf(1, 2, 3, 4, 6, 8).forEach { n ->
                     ToolbarChip(
                         label = "${n}x$n",
                         highlighted = sel.meshCols == n,
@@ -851,10 +1045,25 @@ private fun InspectorSidebar(
             }
         }
 
-        // Media Source (4K MP4 / AVI / Animated GIF) + Procedural Shaders
+        // Freeform Polygon / Mask Vertex Controls
+        if (sel.type == SurfaceType.POLYGON || sel.type == SurfaceType.MASK) {
+            Text("VERTEX EDIT (${sel.points.size} PTS)", color = Color.LightGray, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            Text("Double-tap any edge on stage to add a point.", color = Color.Gray, fontSize = 10.5.sp)
+            if (state.selectedPointIdx in sel.points.indices && sel.points.size > 3) {
+                Button(
+                    onClick = { viewModel.removeSelectedVertex() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().height(34.dp)
+                ) {
+                    Text("Remove Selected Vertex #${state.selectedPointIdx + 1}", fontSize = 11.sp)
+                }
+            }
+        }
+
+        // Media Source (4K MP4 / AVI / Animated GIF / Live Camera) + Procedural Shaders
         if (sel.type != SurfaceType.MASK) {
             HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-            Text("4K VIDEO / GIF (MP4 · AVI · GIF)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+            Text("4K VIDEO / GIF / LIVE CAM", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
             Button(
                 onClick = onPickVideo,
                 colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White),
@@ -870,13 +1079,66 @@ private fun InspectorSidebar(
                 )
             }
 
+            // Live Camera Livestream Source (Back / Front)
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), modifier = Modifier.fillMaxWidth()) {
+                ToolbarChip(
+                    label = "Back Cam",
+                    highlighted = sel.useLiveCamera && !sel.cameraFacingFront,
+                    highlightColor = Vermilion,
+                    icon = { Icon(Icons.Default.Videocam, null, modifier = Modifier.size(13.dp), tint = Color.White) },
+                    onClick = { onPickLiveCamera(false) }
+                )
+                ToolbarChip(
+                    label = "Front Cam",
+                    highlighted = sel.useLiveCamera && sel.cameraFacingFront,
+                    highlightColor = Vermilion,
+                    icon = { Icon(Icons.Default.Videocam, null, modifier = Modifier.size(13.dp), tint = Color.White) },
+                    onClick = { onPickLiveCamera(true) }
+                )
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 GeneratorType.entries.forEach { gen ->
                     ToolbarChip(
                         label = gen.label.split(" ").first(),
-                        highlighted = sel.videoUri == null && sel.generator == gen,
+                        highlighted = sel.videoUri == null && !sel.useLiveCamera && sel.generator == gen,
                         onClick = { viewModel.assignGeneratorToSelected(gen) }
                     )
+                }
+            }
+
+            // Automatic Alpha Channel Background Remover (GPU real-time keying)
+            HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("AUTO ALPHA BG REMOVER", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+                Switch(
+                    checked = sel.bgRemoveMode != BgRemoveMode.OFF,
+                    onCheckedChange = { enabled ->
+                        viewModel.updateSelectedSurface {
+                            it.copy(bgRemoveMode = if (enabled) BgRemoveMode.AUTO_CORNER else BgRemoveMode.OFF)
+                        }
+                    }
+                )
+            }
+            if (sel.bgRemoveMode != BgRemoveMode.OFF) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                ) {
+                    BgRemoveMode.entries.filter { it != BgRemoveMode.OFF }.forEach { mode ->
+                        ToolbarChip(
+                            label = mode.label,
+                            highlighted = sel.bgRemoveMode == mode,
+                            onClick = { viewModel.updateSelectedSurface { it.copy(bgRemoveMode = mode) } }
+                        )
+                    }
+                }
+                LabeledSlider("Key Cutoff", sel.bgRemoveThreshold, 0.04f..0.75f) { v ->
+                    viewModel.updateSelectedSurface { it.copy(bgRemoveThreshold = v) }
                 }
             }
 

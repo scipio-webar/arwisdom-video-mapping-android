@@ -13,6 +13,7 @@ enum class SurfaceType {
     QUAD,
     TRIANGLE,
     CIRCLE,
+    POLYGON,
     MASK
 }
 
@@ -38,6 +39,16 @@ data class EdgeFeather(
 )
 
 @Serializable
+enum class BgRemoveMode(val label: String, val shaderId: Int) {
+    OFF("Off", 0),
+    AUTO_CORNER("Auto", 1),
+    LUMA_BLACK("Black", 2),
+    CHROMA_GREEN("Green", 3),
+    CHROMA_BLUE("Blue", 4),
+    LUMA_WHITE("White", 5)
+}
+
+@Serializable
 data class MappingSurface(
     val id: String,
     val name: String,
@@ -52,6 +63,10 @@ data class MappingSurface(
     val videoUri: String? = null,
     val videoDisplayName: String? = null,
     val isImageOrGif: Boolean = false,
+    val useLiveCamera: Boolean = false,
+    val cameraFacingFront: Boolean = false,
+    val bgRemoveMode: BgRemoveMode = BgRemoveMode.OFF,
+    val bgRemoveThreshold: Float = 0.24f,
     val generator: GeneratorType = GeneratorType.FACADE_BEAMS,
     val opacity: Float = 1f,
     val blendMode: BlendMode = BlendMode.NORMAL,
@@ -96,6 +111,14 @@ fun createDefaultSurface(id: String, index: Int, type: SurfaceType): MappingSurf
             Point2D(0.68f + offset, 0.75f + offset),
             Point2D(0.32f + offset, 0.75f + offset)
         )
+        SurfaceType.POLYGON -> listOf(
+            Point2D(0.50f + offset, 0.16f + offset),
+            Point2D(0.68f + offset, 0.30f + offset),
+            Point2D(0.64f + offset, 0.74f + offset),
+            Point2D(0.50f + offset, 0.84f + offset),
+            Point2D(0.36f + offset, 0.74f + offset),
+            Point2D(0.32f + offset, 0.30f + offset)
+        )
         SurfaceType.MASK -> listOf(
             Point2D(0.42f + offset, 0.36f + offset),
             Point2D(0.58f + offset, 0.36f + offset),
@@ -108,6 +131,75 @@ fun createDefaultSurface(id: String, index: Int, type: SurfaceType): MappingSurf
         name = "${type.name.lowercase().replaceFirstChar { it.uppercase() }} $index",
         type = type,
         points = pts
+    )
+}
+
+/**
+ * Generates a pre-curved 6x6 conical mesh (pinched apex, arched curved base)
+ * ready for immediate projection mapping onto physical cones or lampshades.
+ */
+fun createConeMeshSurface(id: String, index: Int, cols: Int = 6, rows: Int = 6): MappingSurface {
+    val pts = ArrayList<Point2D>((cols + 1) * (rows + 1))
+    val cx = 0.50f
+    val topY = 0.14f
+    val botY = 0.82f
+    val topHalfW = 0.04f
+    val botHalfW = 0.30f
+    for (r in 0..rows) {
+        val v = r.toFloat() / rows.toFloat()
+        val halfW = topHalfW + (botHalfW - topHalfW) * v
+        val baseY = topY + (botY - topY) * v
+        val archDepth = 0.065f * v
+        for (c in 0..cols) {
+            val u = c.toFloat() / cols.toFloat()
+            val t = (u - 0.5f) * 2f // -1..1
+            val x = cx + t * halfW
+            val y = baseY + (1f - t * t) * archDepth
+            pts.add(Point2D(x.coerceIn(0.02f, 0.98f), y.coerceIn(0.02f, 0.98f)))
+        }
+    }
+    return MappingSurface(
+        id = id,
+        name = "Cone Mesh $index",
+        type = SurfaceType.QUAD,
+        points = pts,
+        meshCols = cols,
+        meshRows = rows,
+        generator = GeneratorType.CALIBRATION_GRID
+    )
+}
+
+/**
+ * Generates a pre-curved 6x6 spherical/dome mesh with smooth barrel curvature
+ * ready for projection mapping onto spheres, globes, or architectural domes.
+ */
+fun createSphereMeshSurface(id: String, index: Int, cols: Int = 6, rows: Int = 6): MappingSurface {
+    val pts = ArrayList<Point2D>((cols + 1) * (rows + 1))
+    val cx = 0.50f
+    val cy = 0.50f
+    val rx = 0.25f
+    val ry = 0.38f
+    for (r in 0..rows) {
+        val v = r.toFloat() / rows.toFloat()
+        val phi = (v - 0.5f) * Math.PI // -pi/2 .. pi/2
+        val sinPhi = kotlin.math.sin(phi).toFloat()
+        val cosPhi = kotlin.math.cos(phi).toFloat()
+        for (c in 0..cols) {
+            val u = c.toFloat() / cols.toFloat()
+            val theta = (u - 0.5f) * Math.PI // -pi/2 .. pi/2
+            val x = cx + kotlin.math.sin(theta).toFloat() * cosPhi * rx
+            val y = cy + sinPhi * ry
+            pts.add(Point2D(x.coerceIn(0.02f, 0.98f), y.coerceIn(0.02f, 0.98f)))
+        }
+    }
+    return MappingSurface(
+        id = id,
+        name = "Sphere Dome $index",
+        type = SurfaceType.QUAD,
+        points = pts,
+        meshCols = cols,
+        meshRows = rows,
+        generator = GeneratorType.CALIBRATION_GRID
     )
 }
 
