@@ -912,6 +912,51 @@ private fun InspectorSidebar(
             }
         }
 
+        // Projector Calibration (Orientation, Size / Throw Distance, Mirror & Keystone)
+        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("PROJECTOR (SIZE · ORIENT · DIST)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)
+            ToolbarChip("Reset") { viewModel.resetProjectorTransform() }
+        }
+        val pt = state.projectorTransform
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+        ) {
+            listOf(0, 90, 180, 270).forEach { deg ->
+                ToolbarChip(
+                    label = "${deg}°",
+                    highlighted = pt.rotationDeg == deg,
+                    onClick = { viewModel.updateProjectorTransform { it.copy(rotationDeg = deg) } }
+                )
+            }
+            ToolbarChip("Mirror H", highlighted = pt.mirrorH) {
+                viewModel.updateProjectorTransform { it.copy(mirrorH = !it.mirrorH) }
+            }
+            ToolbarChip("Mirror V", highlighted = pt.mirrorV) {
+                viewModel.updateProjectorTransform { it.copy(mirrorV = !it.mirrorV) }
+            }
+        }
+        LabeledSlider("Size / Dist", pt.zoom, 0.25f..2.50f) { v ->
+            viewModel.updateProjectorTransform { it.copy(zoom = v) }
+        }
+        LabeledSlider("Shift X", pt.offsetX, -0.50f..0.50f) { v ->
+            viewModel.updateProjectorTransform { it.copy(offsetX = v) }
+        }
+        LabeledSlider("Shift Y", pt.offsetY, -0.50f..0.50f) { v ->
+            viewModel.updateProjectorTransform { it.copy(offsetY = v) }
+        }
+        LabeledSlider("Keystone V", pt.keystoneV, -0.35f..0.35f) { v ->
+            viewModel.updateProjectorTransform { it.copy(keystoneV = v) }
+        }
+        LabeledSlider("Keystone H", pt.keystoneH, -0.35f..0.35f) { v ->
+            viewModel.updateProjectorTransform { it.copy(keystoneH = v) }
+        }
+
         // Stage Blueprint (.STP CAD / .JPG Photo) Auto-Fit Guide
         HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
         Text("STAGE BLUEPRINT (STP / JPG)", color = Citrus, fontSize = 10.5.sp, fontWeight = FontWeight.Black)

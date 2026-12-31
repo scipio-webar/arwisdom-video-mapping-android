@@ -8,6 +8,7 @@ import com.arwisdom.videomapping.math.HomographyMath
 import com.arwisdom.videomapping.model.BlendMode
 import com.arwisdom.videomapping.model.GeneratorType
 import com.arwisdom.videomapping.model.MappingSurface
+import com.arwisdom.videomapping.model.ProjectorTransform
 import com.arwisdom.videomapping.model.SurfaceType
 import com.arwisdom.videomapping.video.AnimatedGifTexture
 import com.arwisdom.videomapping.video.CameraSurfaceSource
@@ -23,7 +24,8 @@ import javax.microedition.khronos.opengles.GL10
 data class RenderSnapshot(
     val surfaces: List<MappingSurface> = emptyList(),
     val playing: Boolean = true,
-    val testGridGlobal: Boolean = false
+    val testGridGlobal: Boolean = false,
+    val projectorTransform: ProjectorTransform = ProjectorTransform()
 )
 
 /**
@@ -174,6 +176,17 @@ class MappingGlRenderer(
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uContrast"), s.contrast)
             GLES30.glUniform1i(GLES30.glGetUniformLocation(prog, "uBgRemoveMode"), s.bgRemoveMode.shaderId)
             GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uBgThreshold"), s.bgRemoveThreshold)
+
+            val pt = snap.projectorTransform
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uProjZoom"), pt.zoom)
+            GLES30.glUniform2f(GLES30.glGetUniformLocation(prog, "uProjOffset"), pt.offsetX, pt.offsetY)
+            GLES30.glUniform1f(GLES30.glGetUniformLocation(prog, "uProjRotDeg"), pt.rotationDeg.toFloat())
+            GLES30.glUniform2f(
+                GLES30.glGetUniformLocation(prog, "uProjMirror"),
+                if (pt.mirrorH) -1f else 1f,
+                if (pt.mirrorV) -1f else 1f
+            )
+            GLES30.glUniform2f(GLES30.glGetUniformLocation(prog, "uProjKeystone"), pt.keystoneH, pt.keystoneV)
 
             when {
                 useCam && activeCamera != null -> {
@@ -363,13 +376,32 @@ class MappingGlRenderer(
         private const val VS_SRC = """#version 300 es
             in vec2 aPos;
             in vec2 aUv;
+            uniform float uProjZoom;
+            uniform vec2 uProjOffset;
+            uniform float uProjRotDeg;
+            uniform vec2 uProjMirror;
+            uniform vec2 uProjKeystone;
             out vec2 vNormPos;
             out vec2 vUv;
             void main() {
                 vNormPos = aPos;
                 vUv = aUv;
-                vec2 clip = aPos * 2.0 - 1.0;
-                gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+                vec2 clip = vec2(aPos.x * 2.0 - 1.0, -(aPos.y * 2.0 - 1.0));
+                // Apply global projector orientation (0/90/180/270 deg)
+                if (uProjRotDeg > 45.0 && uProjRotDeg < 135.0) {
+                    clip = vec2(clip.y, -clip.x);
+                } else if (uProjRotDeg >= 135.0 && uProjRotDeg < 225.0) {
+                    clip = vec2(-clip.x, -clip.y);
+                } else if (uProjRotDeg >= 225.0) {
+                    clip = vec2(-clip.y, clip.x);
+                }
+                // Apply horizontal / vertical mirror (rear projection / ceiling)
+                clip *= uProjMirror;
+                // Apply size / throw distance zoom and X/Y shift
+                clip = clip * uProjZoom + vec2(uProjOffset.x * 2.0, -uProjOffset.y * 2.0);
+                // Apply perspective keystone tilt correction
+                float w = max(0.25, 1.0 + clip.x * uProjKeystone.x + clip.y * uProjKeystone.y);
+                gl_Position = vec4(clip.x, clip.y, 0.0, w);
             }
         """
 

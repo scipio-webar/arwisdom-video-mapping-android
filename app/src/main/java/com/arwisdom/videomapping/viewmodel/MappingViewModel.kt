@@ -9,6 +9,7 @@ import com.arwisdom.videomapping.model.GeneratorType
 import com.arwisdom.videomapping.model.MappingProject
 import com.arwisdom.videomapping.model.MappingSurface
 import com.arwisdom.videomapping.model.Point2D
+import com.arwisdom.videomapping.model.ProjectorTransform
 import com.arwisdom.videomapping.model.SurfaceType
 import com.arwisdom.videomapping.model.createConeMeshSurface
 import com.arwisdom.videomapping.model.createDefaultSurface
@@ -42,6 +43,7 @@ data class StudioUiState(
     val referenceGuideName: String? = null,
     val referenceGuideOpacity: Float = 0.50f,
     val showReferenceGuide: Boolean = true,
+    val projectorTransform: ProjectorTransform = ProjectorTransform(),
     val statusBanner: String? = null
 ) {
     val selectedSurface: MappingSurface?
@@ -50,7 +52,8 @@ data class StudioUiState(
     fun toRenderSnapshot(): RenderSnapshot = RenderSnapshot(
         surfaces = surfaces,
         playing = playing,
-        testGridGlobal = testGridGlobal
+        testGridGlobal = testGridGlobal,
+        projectorTransform = projectorTransform
     )
 }
 
@@ -448,6 +451,19 @@ class MappingViewModel : ViewModel() {
 
     fun setStatusBanner(message: String?) = _uiState.update { it.copy(statusBanner = message) }
 
+    fun updateProjectorTransform(transform: (ProjectorTransform) -> ProjectorTransform) {
+        _uiState.update { it.copy(projectorTransform = transform(it.projectorTransform)) }
+    }
+
+    fun resetProjectorTransform() {
+        _uiState.update {
+            it.copy(
+                projectorTransform = ProjectorTransform(),
+                statusBanner = "Projector calibration reset"
+            )
+        }
+    }
+
     fun exportProjectJson(): String {
         val st = _uiState.value
         return json.encodeToString(
@@ -457,7 +473,8 @@ class MappingViewModel : ViewModel() {
                 audioUri = st.audioUri,
                 audioDisplayName = st.audioDisplayName,
                 audioVolume = st.audioVolume,
-                audioMuted = st.audioMuted
+                audioMuted = st.audioMuted,
+                projectorTransform = st.projectorTransform
             )
         )
     }
@@ -475,6 +492,7 @@ class MappingViewModel : ViewModel() {
                     audioDisplayName = proj.audioDisplayName,
                     audioVolume = proj.audioVolume,
                     audioMuted = proj.audioMuted,
+                    projectorTransform = proj.projectorTransform,
                     statusBanner = "Loaded project: ${proj.name}"
                 )
             }

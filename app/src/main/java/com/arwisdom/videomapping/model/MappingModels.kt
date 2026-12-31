@@ -81,6 +81,26 @@ data class MappingSurface(
 )
 
 @Serializable
+data class ProjectorTransform(
+    /** Global projection scale / throw distance adjustment (0.25x .. 2.50x). */
+    val zoom: Float = 1.0f,
+    /** Global horizontal shift (-0.50 .. +0.50). */
+    val offsetX: Float = 0.0f,
+    /** Global vertical shift (-0.50 .. +0.50). */
+    val offsetY: Float = 0.0f,
+    /** Output orientation in degrees: 0, 90, 180 (ceiling mount), 270. */
+    val rotationDeg: Int = 0,
+    /** Horizontal mirror (rear projection). */
+    val mirrorH: Boolean = false,
+    /** Vertical mirror. */
+    val mirrorV: Boolean = false,
+    /** Horizontal tilt keystone (-0.35 .. +0.35). */
+    val keystoneH: Float = 0.0f,
+    /** Vertical tilt keystone (-0.35 .. +0.35). */
+    val keystoneV: Float = 0.0f
+)
+
+@Serializable
 data class MappingProject(
     val version: Int = 1,
     val name: String = "ARWISDOM Stage Map",
@@ -88,7 +108,8 @@ data class MappingProject(
     val audioUri: String? = null,
     val audioDisplayName: String? = null,
     val audioVolume: Float = 0.85f,
-    val audioMuted: Boolean = false
+    val audioMuted: Boolean = false,
+    val projectorTransform: ProjectorTransform = ProjectorTransform()
 )
 
 fun createDefaultSurface(id: String, index: Int, type: SurfaceType): MappingSurface {

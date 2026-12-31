@@ -1,7 +1,7 @@
 # ARWISDOM Video Mapping Premium (Android) — User Manual / 使用手冊
 
-**Version / 版本:** `v1.0.3` (`com.arwisdom.videomapping`)  
-**APK Filename / 安裝檔名稱:** `ARWISDOM-VideoMapping-Premium-v1.0.3.apk`  
+**Version / 版本:** `v1.0.4` (`com.arwisdom.videomapping`)  
+**APK Filename / 安裝檔名稱:** `ARWISDOM-VideoMapping-Premium-v1.0.4.apk`  
 **Platform / 平台:** Android 8.0+ (API 26+) · OpenGL ES 3.0 · Media3 ExoPlayer · Camera2 API  
 **Supported Media / 支援格式:**
 - **Video / 影片:** Up to **4K UHD / DCI 4K (`4096×4096` @ 60fps)** — Landscape (`3840×2160`) & Portrait (`2160×3840`), **`.mp4`**, **`.avi`**
@@ -15,7 +15,7 @@
 ## English User Manual
 
 ### 1. Installation
-1. Download **`ARWISDOM-VideoMapping-Premium-v1.0.3.apk`** onto your Android phone or tablet.
+1. Download **`ARWISDOM-VideoMapping-Premium-v1.0.4.apk`** onto your Android phone or tablet.
 2. Open the downloaded `.apk` file. If prompted, enable **Install unknown apps** for your browser or Files app, then tap **Install**.
 3. Launch **ARWISDOM Video Mapping** from your home screen.
 
@@ -89,7 +89,13 @@ The app automatically adapts to both **Landscape** and **Portrait** orientations
 - **Blend Modes:** Switch between **Normal** and **Additive**.
 - **UV Transform:** Rotate (`0° / 90° / 180° / 270°`) or toggle **Flip H / Flip V**.
 - **Color & Edge Feathering:** Adjust **Opacity**, **Brightness**, **Contrast**, and **Edge Feathering (Top / Right / Bottom / Left)**.
-- **External HDMI / USB-C Projector Output:** Connect a USB-C to HDMI adapter—**`HDMI LIVE`** appears automatically and sends a clean, chrome-free output to the projector while you keep touch controls on your Android screen.
+- **External HDMI / USB-C Projector Output & Master Calibration (`PROJECTOR` Panel):**
+  - Connect a USB-C to HDMI adapter (**`HDMI LIVE`** appears automatically) or mirror your phone screen to a wireless/Miracast projector.
+  - Use **PROJECTOR (SIZE · ORIENT · DIST)** in the Inspector right on your Android phone screen to adjust the entire projected output live without re-warping individual surfaces:
+    - **Orientation:** `0° / 90° / 180°` (ceiling mount) `/ 270°` + **`Mirror H / Mirror V`** (rear projection).
+    - **Size / Dist (`0.25x` – `2.50x`):** Scale the entire projection smoothly when moving the projector closer or farther away.
+    - **Shift X / Shift Y:** Reposition the entire projection horizontally or vertically.
+    - **Keystone V / Keystone H:** Correct projector tilt angle immediately. Tap **`Reset`** anytime to restore defaults.
 
 ---
 ---
@@ -97,7 +103,7 @@ The app automatically adapts to both **Landscape** and **Portrait** orientations
 ## 繁體中文使用手冊（ARWISDOM 光雕投影映射工作室）
 
 ### 1. 安裝方式
-1. 在 Android 手機或平板下載 **`ARWISDOM-VideoMapping-Premium-v1.0.3.apk`**。
+1. 在 Android 手機或平板下載 **`ARWISDOM-VideoMapping-Premium-v1.0.4.apk`**。
 2. 點擊下載完成的 `.apk` 檔案；若系統提示權限，請開啟「**允許安裝未知應用程式**」，然後點擊「**安裝**」。
 3. 從主畫面開啟 **ARWISDOM Video Mapping** 即可開始創作。
 
@@ -166,4 +172,9 @@ The app automatically adapts to both **Landscape** and **Portrait** orientations
 - **混合模式（Blend Mode）：** 支援 **Normal（正常）** 與 **Additive（加亮疊加）**。
 - **UV 旋轉與翻轉：** 支援 `0° / 90° / 180° / 270°` 旋轉與水平／垂直翻轉。
 - **色彩與邊緣羽化（EDGE FEATHERING）：** 獨立調整上／右／下／左四邊柔化羽化，輕鬆完成多機拼接融合。
-- **HDMI / USB-C 外接投影機雙螢幕輸出：** 接上轉接器後工具列自動顯示 **`HDMI LIVE`**，投影機端輸出 100% 純淨無介面畫面，手機／平板端保留完整即時微調功能。
+- **HDMI / USB-C 外接投影機與全域投影校正（`PROJECTOR` 面板）：**
+  - 接上 USB-C 轉 HDMI 轉接器（自動亮起 **`HDMI LIVE`**），或透過無線螢幕鏡像投放至投影機後，可直接在手機螢幕的 **PROJECTOR (SIZE · ORIENT · DIST)** 面板即時調整整體投影輸出，無需逐一重拉表面：
+    - **方向旋轉：** `0° / 90° / 180°`（吊掛倒裝）`/ 270°` 與 **`Mirror H / Mirror V`**（背投鏡像）。
+    - **尺寸與投射距離（Size / Dist，`0.25x` – `2.50x`）：** 依投影機遠近即時等比例縮放整體畫面大小。
+    - **水平／垂直位移（Shift X / Shift Y）：** 整體微調投影位置。
+    - **梯形校正（Keystone V / Keystone H）：** 即時修正投影機仰角或側投傾斜；點擊 **`Reset`** 可一鍵歸零。
